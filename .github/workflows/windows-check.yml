@@ -1,0 +1,36 @@
+name: Windows portable validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - name: Download the release bundle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 --repo "${{ github.repository }}" --dir bundle
+          if ($LASTEXITCODE -ne 0) { throw "Release download failed" }
+          $expected = ((Get-Content bundle/SHA256SUMS.txt) -split '\s+')[0]
+          $archive = 'bundle/PBZ-Travel-Lite-v0.1.0-windows-x64.zip'
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "Release checksum mismatch" }
+          Expand-Archive $archive -DestinationPath extracted
+      - name: Test the bundled Windows runtime and native adapters
+        shell: pwsh
+        working-directory: extracted/PBZ-Travel-Lite
+        run: |
+          & ./runtime/python.exe -B -m unittest discover -s . -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "Portable tests failed" }
+      - name: Open the panel in preview mode without connecting to a game
+        shell: pwsh
+        working-directory: extracted/PBZ-Travel-Lite
+        run: |
+          & ./runtime/python.exe -I -B -c "import sys; sys.path.insert(0, '.'); import tkinter as tk; from app import Panel; root = tk.Tk(); root.withdraw(); panel = Panel(root, preview=True); root.update(); assert not panel.enabled.get(); assert panel.switch.instate(['disabled']); assert panel.connect_button.instate(['disabled']); root.destroy(); print('Bundled Windows UI preview passed')"
+          if ($LASTEXITCODE -ne 0) { throw "Portable UI startup failed" }
